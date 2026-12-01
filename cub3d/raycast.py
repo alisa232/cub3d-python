@@ -19,6 +19,19 @@ class RayHit:
     cell: str
 
 
+@dataclass(frozen=True)
+class SpriteProjection:
+    """Параметры проекции спрайта на экран."""
+
+    depth: float
+    screen_x: int
+    size: int
+    draw_top: int
+    draw_bottom: int
+    draw_left: int
+    draw_right: int
+
+
 def camera_x(screen_x: int, screen_width: int) -> float:
     """Переводит номер столбца экрана (0..W-1) в координату камеры (-1..+1)."""
     return 2.0 * screen_x / screen_width - 1.0
@@ -63,6 +76,54 @@ def strip_bounds(distance: float, screen_height: int) -> tuple[int, int, int]:
     draw_top = max(0, raw_top)
     draw_bottom = min(screen_height, raw_bottom)
     return line_height, draw_top, draw_bottom
+
+
+def shade_factor(distance: float, side: int = 0) -> float:
+    """Вычисляет коэффициент яркости (0..1) с затуханием по расстоянию и грани."""
+    brightness = 1.0 / (1.0 + 0.12 * max(distance, 0.0))
+    if side == 1:
+        brightness *= 0.82
+    return max(0.15, min(1.0, brightness))
+
+
+def project_sprite(
+    player: Player,
+    sprite_x: float,
+    sprite_y: float,
+    screen_width: int,
+    screen_height: int,
+) -> SpriteProjection | None:
+    """Проецирует спрайт в координаты экрана обратным преобразованием камеры."""
+    sx = sprite_x - player.x
+    sy = sprite_y - player.y
+    det = player.plane_x * player.dir_y - player.dir_x * player.plane_y
+    if abs(det) < 1e-9:
+        return None
+
+    depth = (-player.plane_y * sx + player.plane_x * sy) / det
+    if depth <= 0.15:
+        return None
+
+    tx = (player.dir_y * sx - player.dir_x * sy) / det
+    screen_x = int((screen_width / 2.0) * (1.0 + tx / depth))
+    size = max(1, int(screen_height / depth))
+
+    draw_top = max(0, (screen_height - size) // 2)
+    draw_bottom = min(screen_height, (screen_height + size) // 2)
+    draw_left = max(0, screen_x - size // 2)
+    draw_right = min(screen_width, screen_x + size // 2)
+    if draw_left >= draw_right or draw_top >= draw_bottom:
+        return None
+
+    return SpriteProjection(
+        depth=depth,
+        screen_x=screen_x,
+        size=size,
+        draw_top=draw_top,
+        draw_bottom=draw_bottom,
+        draw_left=draw_left,
+        draw_right=draw_right,
+    )
 
 
 def cast_ray(
