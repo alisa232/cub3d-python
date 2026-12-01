@@ -65,6 +65,47 @@ class Player:
             plane_y=plane_y,
         )
 
+    def rotate(self, angle: float) -> None:
+        """Поворачивает вектор взгляда и плоскость камеры на угол angle (в радианах)."""
+        cos_a = math.cos(angle)
+        sin_a = math.sin(angle)
+
+        old_dir_x = self.dir_x
+        self.dir_x = old_dir_x * cos_a - self.dir_y * sin_a
+        self.dir_y = old_dir_x * sin_a + self.dir_y * cos_a
+
+        old_plane_x = self.plane_x
+        self.plane_x = old_plane_x * cos_a - self.plane_y * sin_a
+        self.plane_y = old_plane_x * sin_a + self.plane_y * cos_a
+
+    def move(
+        self,
+        game_map: Map,
+        forward: float,
+        strafe: float,
+        dt: float,
+        speed: float = 3.0,
+        margin: float = 0.2,
+    ) -> None:
+        """Двигает игрока с учётом dt и скольжением вдоль стен (оси проверяются отдельно)."""
+        right_x = -self.dir_y
+        right_y = self.dir_x
+
+        dx = (self.dir_x * forward + right_x * strafe) * speed * dt
+        dy = (self.dir_y * forward + right_y * strafe) * speed * dt
+
+        if dx != 0.0:
+            new_x = self.x + dx
+            offset_x = margin if dx > 0 else -margin
+            if game_map.is_walkable(math.floor(new_x + offset_x), math.floor(self.y)):
+                self.x = new_x
+
+        if dy != 0.0:
+            new_y = self.y + dy
+            offset_y = margin if dy > 0 else -margin
+            if game_map.is_walkable(math.floor(self.x), math.floor(new_y + offset_y)):
+                self.y = new_y
+
 
 class Map:
     """Двумерная карта клеток лабиринта."""

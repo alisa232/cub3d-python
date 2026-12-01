@@ -5,8 +5,16 @@ from pathlib import Path
 
 import pytest
 
+from cub3d.app import WALL_COLOR_SIDE_1, Renderer
 from cub3d.parser import parse_color, parse_scene, parse_scene_text
-from cub3d.scene import PLANE_LENGTH, Player, SceneFormatError
+from cub3d.raycast import (
+    camera_x,
+    cast_ray,
+    ray_direction,
+    strip_bounds,
+    texture_column,
+)
+from cub3d.scene import PLANE_LENGTH, Map, Player, SceneFormatError
 from main import main
 
 
@@ -101,7 +109,6 @@ def test_player_spawn_vectors_and_perpendicularity(
     assert (player.dir_x, player.dir_y) == expected_dir
     assert math.isclose(player.plane_x, expected_plane[0])
     assert math.isclose(player.plane_y, expected_plane[1])
-    # Скалярное произведение перпендикулярных векторов равно нулю
     dot = player.dir_x * player.plane_x + player.dir_y * player.plane_y
     assert math.isclose(dot, 0.0, abs_tol=1e-9)
 
@@ -111,3 +118,139 @@ def test_cli_returns_error_on_missing_file(capsys: pytest.CaptureFixture[str]) -
     captured = capsys.readouterr()
     assert code == 1
     assert captured.err.startswith("Error\n")
+
+
+def _make_room_map() -> Map:
+    rows = [
+        "11111",
+        "10001",
+        "10001",
+        "10001",
+        "11111",
+    ]
+    return Map([list(r) for r in rows])
+
+
+def test_player_rotate_90_and_360() -> None:
+    player = Player.from_spawn(2, 2, "N")
+    player.rotate(math.pi / 2)
+    assert math.isclose(player.dir_x, 1.0, abs_tol=1e-9)
+    assert math.isclose(player.dir_y, 0.0, abs_tol=1e-9)
+
+    player.rotate(2 * math.pi)
+    assert math.isclose(player.dir_x, 1.0, abs_tol=1e-9)
+    assert math.isclose(player.dir_y, 0.0, abs_tol=1e-9)
+
+
+def test_player_move_forward_and_strafe() -> None:
+    game_map = _make_room_map()
+    player = Player.from_spawn(2, 2, "N")
+    player.move(game_map, forward=1.0, strafe=0.0, dt=0.1, speed=3.0)
+    assert math.isclose(player.x, 2.5)
+    assert math.isclose(player.y, 2.2)
+
+    player.move(game_map, forward=0.0, strafe=1.0, dt=0.1, speed=3.0)
+    assert math.isclose(player.x, 2.8)
+    assert math.isclose(player.y, 2.2)
+
+
+def test_player_wall_blocking_and_sliding() -> None:
+    game_map = _make_room_map()
+    player = Player.from_spawn(2, 2, "N")
+    player.y = 1.25  # почти вплотную к северной стене y=1.0
+
+    # Пытаемся идти вперёд-вправо: по Y стена блокирует, по X скользим
+    player.move(game_map, forward=1.0, strafe=1.0, dt=0.1, speed=3.0, margin=0.2)
+    assert math.isclose(player.x, 2.8)
+    assert math.isclose(player.y, 1.25)
+
+
+@pytest.mark.parametrize(
+    ("ray", "expected_side", "expected_facing"),
+    [
+        ((0.0, -1.0), 1, "NO"),
+        ((0.0, 1.0), 1, "SO"),
+        ((1.0, 0.0), 0, "EA"),
+        ((-1.0, 0.0), 0, "WE"),
+    ],
+)
+def test_cast_ray_four_axes(
+    ray: tuple[float, float],
+    expected_side: int,
+    expected_facing: str,
+) -> None:
+    game_map = _make_room_map()
+    player = Player.from_spawn(2, 2, "N")
+    hit = cast_ray(game_map, player, ray[0], ray[1])
+    assert math.isclose(hit.distance, 1.5, abs_tol=1e-9)
+    assert hit.side == expected_side
+    assert hit.facing == expected_facing
+    assert math.isclose(hit.wall_x, 0.5, abs_tol=1e-9)
+
+
+def test_cast_ray_angled_matches_dda_example() -> None:
+    # Пример из методички (рис. 4): луч (1, -0.5) из (0.7, 2.6) в стену x=4
+    rows = [
+        "00001",
+        "00001",
+        "00001",
+        "00001",
+    ]
+    game_map = Map([list(r) for r in rows])
+    player = Player(x=0.7, y=2.6, dir_x=1.0, dir_y=0.0, plane_x=0.0, plane_y=0.65)
+    hit = cast_ray(game_map, player, 1.0, -0.5)
+    assert hit.side == 0
+    assert hit.facing == "EA"
+    assert math.isclose(hit.distance, 3.3, abs_tol=1e-9)
+    assert math.isclose(hit.wall_x, 0.95, abs_tol=1e-9)
+
+
+def test_no_fisheye_for_straight_wall() -> None:
+    game_map = _make_room_map()
+    player = Player.from_spawn(2, 2, "N")
+    distances = []
+    for col in (240, 480, 720):
+        ray_x, ray_y = ray_direction(player, camera_x(col, 960))
+        hit = cast_ray(game_map, player, ray_x, ray_y)
+        distances.append(hit.distance)
+    assert all(math.isclose(d, 1.5, abs_tol=1e-9) for d in distances)
+
+
+def test_strip_bounds_and_texture_column_flip() -> None:
+    height, top, bottom = strip_bounds(distance=2.0, screen_height=600)
+    assert height == 300
+    assert top == 150
+    assert bottom == 450
+
+    assert texture_column(0.25, side=0, ray_x=1.0, ray_y=0.0) == 16
+    assert texture_column(0.25, side=0, ray_x=-1.0, ray_y=0.0) == 47
+    assert texture_column(0.25, side=1, ray_x=0.0, ray_y=-1.0) == 16
+    assert texture_column(0.25, side=1, ray_x=0.0, ray_y=1.0) == 47
+
+
+def test_headless_frame_colors_and_wall_height() -> None:
+    text = """
+NO textures/north.png
+SO textures/south.png
+WE textures/west.png
+EA textures/east.png
+F 10,20,30
+C 100,150,200
+
+11111
+10001
+10N01
+10001
+11111
+"""
+    scene = parse_scene_text(text, base_dir=Path("."))
+    renderer = Renderer(scene, width=300, height=300)
+    surf = renderer.render_headless()
+
+    # Центр кадра: расстояние 1.5 -> высота полосы 200 (с y=50 до y=249)
+    assert tuple(surf.get_at((150, 10))[:3]) == (100, 150, 200)
+    assert tuple(surf.get_at((150, 290))[:3]) == (10, 20, 30)
+    assert tuple(surf.get_at((150, 49))[:3]) == (100, 150, 200)
+    assert tuple(surf.get_at((150, 50))[:3]) == WALL_COLOR_SIDE_1
+    assert tuple(surf.get_at((150, 249))[:3]) == WALL_COLOR_SIDE_1
+    assert tuple(surf.get_at((150, 250))[:3]) == (10, 20, 30)
