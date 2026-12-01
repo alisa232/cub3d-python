@@ -10,7 +10,9 @@ from cub3d.parser import parse_color, parse_scene, parse_scene_text
 from cub3d.raycast import (
     camera_x,
     cast_ray,
+    project_sprite,
     ray_direction,
+    shade_factor,
     strip_bounds,
     texture_column,
 )
@@ -242,7 +244,7 @@ C 100,150,200
 11111
 """
     scene = parse_scene_text(text, base_dir=Path("."))
-    renderer = Renderer(scene, width=300, height=300)
+    renderer = Renderer(scene, width=300, height=300, show_minimap=False)
     surf = renderer.render_headless()
 
     # Центр кадра: расстояние 1.5 -> высота полосы 200 (с y=50 до y=249)
@@ -268,10 +270,62 @@ C 100,150,200
 111
 """
     scene = parse_scene_text(text, base_dir=Path("."))
-    renderer = Renderer(scene, width=300, height=300)
+    renderer = Renderer(scene, width=300, height=300, show_minimap=False)
     surf = renderer.render_headless()
 
     # Расстояние 0.5 (< 1 клетки): стена в центре занимает весь экран по высоте
     assert tuple(surf.get_at((150, 0))[:3]) not in {(100, 150, 200), (10, 20, 30)}
     assert tuple(surf.get_at((150, 150))[:3]) not in {(100, 150, 200), (10, 20, 30)}
     assert tuple(surf.get_at((150, 299))[:3]) not in {(100, 150, 200), (10, 20, 30)}
+
+
+def test_door_toggle_and_block_in_doorway() -> None:
+    rows = [
+        "11111",
+        "10D01",
+        "10001",
+        "11111",
+    ]
+    game_map = Map([list(r) for r in rows])
+    player = Player.from_spawn(2, 2, "N")
+
+    assert game_map.is_blocking(2, 1)
+    assert game_map.toggle_door_in_front(player)
+    assert not game_map.is_blocking(2, 1)
+
+    # Если игрок стоит прямо в проёме двери, закрыть её нельзя
+    player.y = 1.5
+    assert not game_map.toggle_door_in_front(player)
+    assert not game_map.is_blocking(2, 1)
+
+    # Отошли назад — теперь закрывается
+    player.y = 2.5
+    assert game_map.toggle_door_in_front(player)
+    assert game_map.is_blocking(2, 1)
+
+
+def test_shade_factor_distance_and_side() -> None:
+    assert shade_factor(1.0, side=0) > shade_factor(5.0, side=0)
+    assert shade_factor(2.0, side=0) > shade_factor(2.0, side=1)
+
+
+def test_project_sprite_front_and_behind() -> None:
+    player = Player.from_spawn(2, 2, "N")
+    proj = project_sprite(player, 2.5, 0.5, screen_width=960, screen_height=600)
+    assert proj is not None
+    assert math.isclose(proj.depth, 2.0, abs_tol=1e-6)
+    assert proj.screen_x == 480
+    assert proj.size == 300
+
+    # Спрайт позади игрока не проецируется
+    assert project_sprite(player, 2.5, 4.5, 960, 600) is None
+
+
+def test_parse_and_render_bonus_map_67() -> None:
+    scene = parse_scene("maps/67.cub")
+    assert scene.textures.door is not None
+    assert scene.textures.sprite is not None
+    assert len(scene.game_map.sprites) == 2
+    renderer = Renderer(scene, width=320, height=200)
+    surf = renderer.render_headless()
+    assert surf.get_size() == (320, 200)
