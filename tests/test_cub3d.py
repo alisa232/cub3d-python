@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from cub3d.app import WALL_COLOR_SIDE_1, Renderer
+from cub3d.app import Renderer
 from cub3d.parser import parse_color, parse_scene, parse_scene_text
 from cub3d.raycast import (
     camera_x,
@@ -157,9 +157,8 @@ def test_player_move_forward_and_strafe() -> None:
 def test_player_wall_blocking_and_sliding() -> None:
     game_map = _make_room_map()
     player = Player.from_spawn(2, 2, "N")
-    player.y = 1.25  # почти вплотную к северной стене y=1.0
+    player.y = 1.25
 
-    # Пытаемся идти вперёд-вправо: по Y стена блокирует, по X скользим
     player.move(game_map, forward=1.0, strafe=1.0, dt=0.1, speed=3.0, margin=0.2)
     assert math.isclose(player.x, 2.8)
     assert math.isclose(player.y, 1.25)
@@ -189,7 +188,6 @@ def test_cast_ray_four_axes(
 
 
 def test_cast_ray_angled_matches_dda_example() -> None:
-    # Пример из методички (рис. 4): луч (1, -0.5) из (0.7, 2.6) в стену x=4
     rows = [
         "00001",
         "00001",
@@ -249,8 +247,31 @@ C 100,150,200
 
     # Центр кадра: расстояние 1.5 -> высота полосы 200 (с y=50 до y=249)
     assert tuple(surf.get_at((150, 10))[:3]) == (100, 150, 200)
-    assert tuple(surf.get_at((150, 290))[:3]) == (10, 20, 30)
     assert tuple(surf.get_at((150, 49))[:3]) == (100, 150, 200)
-    assert tuple(surf.get_at((150, 50))[:3]) == WALL_COLOR_SIDE_1
-    assert tuple(surf.get_at((150, 249))[:3]) == WALL_COLOR_SIDE_1
+    assert tuple(surf.get_at((150, 50))[:3]) not in {(100, 150, 200), (10, 20, 30)}
+    assert tuple(surf.get_at((150, 249))[:3]) not in {(100, 150, 200), (10, 20, 30)}
     assert tuple(surf.get_at((150, 250))[:3]) == (10, 20, 30)
+    assert tuple(surf.get_at((150, 290))[:3]) == (10, 20, 30)
+
+
+def test_headless_frame_close_wall() -> None:
+    text = """
+NO textures/north.png
+SO textures/south.png
+WE textures/west.png
+EA textures/east.png
+F 10,20,30
+C 100,150,200
+
+111
+1N1
+111
+"""
+    scene = parse_scene_text(text, base_dir=Path("."))
+    renderer = Renderer(scene, width=300, height=300)
+    surf = renderer.render_headless()
+
+    # Расстояние 0.5 (< 1 клетки): стена в центре занимает весь экран по высоте
+    assert tuple(surf.get_at((150, 0))[:3]) not in {(100, 150, 200), (10, 20, 30)}
+    assert tuple(surf.get_at((150, 150))[:3]) not in {(100, 150, 200), (10, 20, 30)}
+    assert tuple(surf.get_at((150, 299))[:3]) not in {(100, 150, 200), (10, 20, 30)}
