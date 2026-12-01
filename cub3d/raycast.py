@@ -116,9 +116,7 @@ def cast_ray(
         raise CubError("луч не встретил стену: карта не замкнута")
 
     distance = (side_x - delta_x) if side == 0 else (side_y - delta_y)
-    hit_pos = (
-        player.y + distance * ray_y if side == 0 else player.x + distance * ray_x
-    )
+    hit_pos = player.y + distance * ray_y if side == 0 else player.x + distance * ray_x
     wall_x = hit_pos - math.floor(hit_pos)
 
     return RayHit(
