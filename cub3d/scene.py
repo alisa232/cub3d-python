@@ -53,7 +53,6 @@ class Player:
         if facing not in directions:
             raise SceneFormatError(f"неизвестное направление игрока: '{facing}'")
         dir_x, dir_y = directions[facing]
-        # Плоскость камеры — вектор взгляда, повёрнутый на 90° вправо (ось Y вниз)
         plane_x = -dir_y * PLANE_LENGTH
         plane_y = dir_x * PLANE_LENGTH
         return cls(
@@ -108,12 +107,19 @@ class Player:
 
 
 class Map:
-    """Двумерная карта клеток лабиринта."""
+    """Двумерная карта клеток лабиринта с поддержкой дверей и спрайтов."""
 
     def __init__(self, grid: list[list[str]]) -> None:
         self.grid: list[list[str]] = grid
         self.height: int = len(grid)
         self.width: int = len(grid[0]) if grid else 0
+        self.open_doors: set[tuple[int, int]] = set()
+        self.sprites: list[tuple[float, float]] = [
+            (col + 0.5, row + 0.5)
+            for row in range(self.height)
+            for col in range(self.width)
+            if grid[row][col] == "X"
+        ]
 
     def cell(self, x: int, y: int) -> str:
         """Возвращает символ клетки или пробел за пределами карты."""
@@ -121,13 +127,49 @@ class Map:
             return self.grid[y][x]
         return " "
 
+    def is_door(self, x: int, y: int) -> bool:
+        """Проверяет, находится ли в клетке дверь."""
+        return self.cell(x, y) == "D"
+
+    def is_door_open(self, x: int, y: int) -> bool:
+        """Проверяет, открыта ли дверь в заданной клетке."""
+        return (x, y) in self.open_doors
+
     def is_blocking(self, x: int, y: int) -> bool:
         """Проверяет, блокирует ли клетка луч и движение игрока."""
-        return self.cell(x, y) in ("1", "D", " ")
+        ch = self.cell(x, y)
+        if ch == "D":
+            return (x, y) not in self.open_doors
+        return ch in ("1", " ")
 
     def is_walkable(self, x: int, y: int) -> bool:
         """Проверяет, может ли игрок находиться в этой клетке."""
         return not self.is_blocking(x, y)
+
+    def toggle_door_in_front(self, player: Player, margin: float = 0.18) -> bool:
+        """Открывает или закрывает дверь перед игроком, если игрок не стоит в проёме."""
+        for dist in (0.7, 1.1, 1.5):
+            cx = math.floor(player.x + player.dir_x * dist)
+            cy = math.floor(player.y + player.dir_y * dist)
+            if not self.is_door(cx, cy):
+                continue
+
+            if (cx, cy) not in self.open_doors:
+                self.open_doors.add((cx, cy))
+                return True
+
+            # Нельзя закрывать дверь, пока игрок находится в её проёме
+            in_doorway = (
+                cx - margin < player.x < cx + 1.0 + margin
+                and cy - margin < player.y < cy + 1.0 + margin
+            )
+            if in_doorway:
+                return False
+
+            self.open_doors.remove((cx, cy))
+            return True
+
+        return False
 
 
 @dataclass
