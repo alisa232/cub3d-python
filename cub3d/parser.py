@@ -205,9 +205,7 @@ def parse_scene_text(text: str, base_dir: Path | None = None) -> Scene:
     if map_start_idx is None:
         raise SceneFormatError("в файле сцены отсутствует карта")
 
-    map_lines = [
-        (i + 1, raw_lines[i]) for i in range(map_start_idx, len(raw_lines))
-    ]
+    map_lines = [(i + 1, raw_lines[i]) for i in range(map_start_idx, len(raw_lines))]
     game_map, player = _parse_map(
         map_lines,
         has_door_tex="DO" in texture_paths,
